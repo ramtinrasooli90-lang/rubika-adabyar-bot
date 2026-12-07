@@ -3,10 +3,11 @@ import json
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
-from bot import BridgeApp, create_server, load_config
+from bot import POEMS, BridgeApp, create_server, load_config
 
 
 class FakeRubikaClient:
@@ -63,6 +64,15 @@ def make_app():
 
 
 class BridgeLogicTests(unittest.TestCase):
+    def test_poem_library_has_twelve_poems_from_nine_poets_with_direct_links(self):
+        self.assertEqual(len(POEMS), 12)
+        self.assertEqual(len({poem["poet"] for poem in POEMS}), 9)
+        for poem in POEMS:
+            with self.subTest(poet=poem["poet"]):
+                self.assertTrue(poem["url"].startswith("https://ganjoor.net/"))
+                self.assertNotIn("/search?", poem["url"])
+                self.assertNotIn("?", poem["url"])
+
     def test_send_requires_confirmation(self):
         app = make_app()
         status, payload = app.send_text(
@@ -128,9 +138,17 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertIn("از 12", text)
         keypad = app.client.sent_keypads[0]
         buttons = keypad["rows"][0]["buttons"]
+        self.assertTrue(keypad["resize_keyboard"])
+        self.assertFalse(keypad["on_time_keyboard"])
+        self.assertNotIn("one_time_keyboard", keypad)
         self.assertEqual(buttons[0]["button_text"], "بیت بعدی")
         self.assertEqual(buttons[1]["type"], "Link")
         self.assertTrue(buttons[1]["button_link"]["link_url"].startswith("https://"))
+        self.assertNotIn("/search?", buttons[1]["button_link"]["link_url"])
+        self.assertEqual(
+            buttons[1]["button_link"]["link_url"],
+            POEMS[app.last_poem_by_chat["chat-1"]]["url"],
+        )
         self.assertEqual(app.state.status()["greetingsSent"], 1)
 
     def test_next_poem_button_sends_following_poem_with_link(self):
@@ -161,6 +179,45 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertIn("از 12", second_text)
         self.assertEqual(app.client.sent_keypads[1]["rows"][0]["buttons"][0]["button_text"], "بیت بعدی")
 
+    def test_duplicate_next_poem_callback_sends_only_once(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}
+        ]
+        app.poll_once()
+        callback = {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "update_time": int(time.time()),
+            "new_message": {
+                "message_id": "callback-duplicate",
+                "text": "",
+                "aux_data": {"button_id": "poem_next"},
+            },
+        }
+        app.client.updates = [callback]
+        app.poll_once()
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 2)
+
+    def test_old_next_poem_callback_is_ignored(self):
+        app = make_app()
+        app.client.updates = [
+            {
+                "type": "NewMessage",
+                "chat_id": "chat-1",
+                "update_time": int(time.time()) - 3600,
+                "new_message": {
+                    "message_id": "callback-old",
+                    "text": "",
+                    "aux_data": {"button_id": "poem_next"},
+                },
+            }
+        ]
+        app.poll_once()
+        self.assertEqual(app.client.sent_messages, [])
+
     def test_duplicate_start_events_do_not_send_two_greetings(self):
         app = make_app()
         now = int(time.time())
@@ -187,6 +244,59 @@ class BridgeLogicTests(unittest.TestCase):
         ]
         app.poll_once()
         self.assertEqual(app.client.sent_messages, [])
+
+    def test_start_message_greets_and_status_records_time(self):
+        app = make_app()
+        app.client.updates = [{
+            "type": "NewMessage", "chat_id": "chat-1",
+            "update_time": int(time.time()), "new_message": {"text": "/start"},
+        }]
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 1)
+        self.assertEqual(app.state.status()["greetingsSent"], 1)
+        self.assertTrue(app.state.status()["lastGreetingAt"])
+
+    def test_paired_events_across_polls_are_deduplicated(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [{"type": "StartedBot", "chat_id": "chat-1", "update_time": now}]
+        app.poll_once()
+        app.client.updates = [{
+            "type": "NewMessage", "chat_id": "chat-1", "update_time": now,
+            "new_message": {"text": "/start"},
+        }]
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 1)
+
+    def test_consecutive_greetings_use_different_poems_per_chat(self):
+        app = make_app()
+        with patch("bot.time.time", return_value=10000):
+            app._maybe_greet([{"type": "StartedBot", "chat_id": "chat-1", "update_time": 10000}])
+        with patch("bot.time.time", return_value=10016):
+            app._maybe_greet([{"type": "StartedBot", "chat_id": "chat-1", "update_time": 10016}])
+        self.assertEqual(len(app.client.sent_messages), 2)
+        self.assertNotEqual(app.client.sent_messages[0][1], app.client.sent_messages[1][1])
+
+    def test_uncertain_greeting_failure_does_not_retry_paired_event(self):
+        app = make_app()
+        app.client.fail_send = True
+        now = int(time.time())
+        app._maybe_greet([{"type": "StartedBot", "chat_id": "chat-1", "update_time": now}])
+        app.client.fail_send = False
+        app._maybe_greet([{
+            "type": "NewMessage", "chat_id": "chat-1", "update_time": now,
+            "new_message": {"text": "/start"},
+        }])
+        self.assertEqual(app.client.sent_messages, [])
+        self.assertEqual(app.state.status()["greetingsSent"], 0)
+
+    def test_malformed_update_does_not_block_following_greeting(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [None, {"type": "NewMessage", "chat_id": "chat-1", "new_message": "bad"},
+                              {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}]
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 1)
 
     def test_normal_message_does_not_trigger_greeting(self):
         app = make_app()
@@ -280,6 +390,8 @@ class HttpApiTests(unittest.TestCase):
         status, payload = self.call("/status")
         self.assertEqual(status, 200)
         self.assertEqual(payload["cachedUpdates"], 1)
+        self.assertEqual(payload["greetingsSent"], 0)
+        self.assertEqual(payload["lastGreetingAt"], "")
 
     def test_http_send_requires_confirmation(self):
         status, payload = self.call(
@@ -304,3 +416,4 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

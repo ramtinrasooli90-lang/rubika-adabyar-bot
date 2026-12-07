@@ -29,33 +29,33 @@ POEMS = [
     },
     {
         "poet": "مولانا",
-        "text": "من خود را نمی‌دانم که نیستم\nنه ترسا و یهودی نه گبرم نه مسلمانم",
-        "meaning": "هویت واقعی انسان محدود به برچسب‌های مذهبی و گروهی نیست؛ انسان فراتر از این نام‌هاست.",
-        "url": "https://ganjoor.net/search?q=%D8%AA%D8%B1%D8%B3%D8%A7+%DB%8C%D9%87%D9%88%D8%AF%DB%8C+%DA%AF%D8%A8%D8%B1%D9%85+%D9%85%D8%B3%D9%84%D9%85%D8%A7%D9%86%D9%85",
+        "text": "ای کرده تو مهمانم در پیش درآ جانم\nزان روی که حیرانم من خانه نمی‌دانم",
+        "meaning": "در حیرت و سرگشتگی، شاعر از یار می‌خواهد راه خانهٔ دلش را نشان دهد.",
+        "url": "https://ganjoor.net/moulavi/shams/ghazalsh/sh1465",
     },
     {
         "poet": "خیام",
-        "text": "این قافلهٔ عمر عجب می‌گذرد\nدرنده اسراف بلا می‌گذرد",
-        "meaning": "کاروان عمر بسیار سریع می‌گذرد و انسان نباید فرصت زندگی را با زیاده‌روی هدر دهد.",
-        "url": "https://ganjoor.net/search?q=%D9%82%D8%A7%D9%81%D9%84%D9%87+%D8%B9%D9%85%D8%B1+%D9%85%DB%8C%E2%80%8C%D8%AF%D8%B0%D8%B1%D8%AF",
+        "text": "این قافلهٔ عمر عجب می‌گذرد\nدریاب دمی که با طرب می‌گذرد",
+        "meaning": "کاروان عمر شتابان می‌گذرد؛ لحظه‌های شاد زندگی را دریاب.",
+        "url": "https://ganjoor.net/khayyam/robaee/sh66",
     },
     {
         "poet": "فردوسی",
         "text": "توانا بود هر که دانا بود\nز دانش دل پیر برنا بود",
         "meaning": "قدرت واقعی با دانش است؛ دانایی حتی دل پیر و خسته را جوان و سرزنده می‌کند.",
-        "url": "https://ganjoor.net/ferdowsi/shahname/ferdowsi/sh1",
+        "url": "https://ganjoor.net/ferdousi/shahname/aghaz/sh1",
     },
     {
-        "poet": "نظامی",
-        "text": "به نام خداوند جان و خرد\nکزین برتر اندیشه برنگذرد",
-        "meaning": "خداوند جان و خرد است و اندیشهٔ انسان نمی‌تواند از حد دانستن او فراتر رود.",
-        "url": "https://ganjoor.net/nezami/makhzan/asrar/sh1",
+        "poet": "شیخ محمود شبستری",
+        "text": "به نام آن که جان را فکرت آموخت\nچراغ دل به نور جان برافروخت",
+        "meaning": "خداوند به جان، اندیشه آموخت و دل را با نور جان روشن کرد.",
+        "url": "https://ganjoor.net/shabestari/golshaneraz/sh1",
     },
     {
         "poet": "عطار",
         "text": "برو بند قفس بشکن که بازان را قفس نبود",
         "meaning": "برای روح آزاد، قفس‌های محدودکننده سزاوار نیست؛ راه آزادی را پیدا کن.",
-        "url": "https://ganjoor.net/search?q=%D8%A8%D9%86%D8%AF+%D9%82%D9%81%D8%B3+%D8%A8%D8%B4%DA%A9%D9%86",
+        "url": "https://ganjoor.net/attar/divana/ghasidea/sh29",
     },
     {
         "poet": "بابا طاهر",
@@ -67,25 +67,25 @@ POEMS = [
         "poet": "صائب تبریزی",
         "text": "این چه حرفی است که در عالم بالاست بهشت\nهرجا وقت خوش افتاد، همانجاست بهشت",
         "meaning": "بهشت همیشه جای دیگری نیست؛ گاهی در لحظه‌های شاد و آرامش درونی پیدا می‌شود.",
-        "url": "https://ganjoor.net/search?q=%D9%88%D9%82%D8%AA+%D8%AE%D9%88%D8%B4+%D8%A7%D9%81%D8%AA%D8%A7%D8%AF+%D9%87%D9%85%D8%A7%D9%86%D8%AC%D8%A7%D8%B3%D8%AA+%D8%A8%D9%87%D8%B4%D8%AA",
+        "url": "https://ganjoor.net/saeb/divan-saeb/ghazalkasa/sh1632",
     },
     {
         "poet": "عطار",
         "text": "مرغ جانم پر ندارد چون کنم چون بر پرم",
         "meaning": "مرغ جان در این قفس تن فرود آمده و برای پرواز به سوی آرامش، بال و پر ندارد.",
-        "url": "https://ganjoor.net/search?q=%D9%85%D8%B1%D8%BA+%D8%AC%D8%A7%D9%86%D9%85+%D9%BE%D8%B1+%D9%86%D8%AF%D8%A7%D8%B1%D8%AF",
+        "url": "https://ganjoor.net/attar/divana/ghasidea/sh23",
     },
     {
         "poet": "بابا طاهر",
         "text": "نپرسی حال یار دلفکارت\nکه هجران چون کند با روزگارت",
         "meaning": "شاعر از بی‌توجهی یار شکایت می‌کند و می‌گوید دوری چطور روزگارش را تلخ کرده است.",
-        "url": "https://ganjoor.net/search?q=%D8%AD%D8%A7%D9%84+%DB%8C%D8%A7%D8%B1+%D8%AF%D9%84%D9%81%DA%A9%D8%A7%D8%B1%D8%AA",
+        "url": "https://ganjoor.net/babataher/2beytiha/sh7",
     },
     {
         "poet": "صائب تبریزی",
         "text": "یک عمر می‌توان سخن از زلف یار گفت\nدر بند آن مباش که مضمون نمانده است",
         "meaning": "دربارهٔ زیبایی یار می‌توان سخن‌های بسیار گفت، اما نباید انسان در همین سخن گم شود و فراموش کند که مضمون نهایی چیست.",
-        "url": "https://ganjoor.net/search?q=%DB%8C%DA%A9+%D8%B9%D9%85%D8%B1+%D9%85%DB%8C%E2%80%8C%D8%AA%D9%88%D8%A7%D9%86+%D8%B3%D8%AE%D9%86+%D8%A7%D8%B2+%D8%B2%D9%84%D9%81+%DB%8C%D8%A7%D8%B1",
+        "url": "https://ganjoor.net/saeb/divan-saeb/takbeit/sh442/",
     },
 ]
 
@@ -342,12 +342,18 @@ class BridgeApp:
     def _maybe_greet(self, updates):
         now = time.time()
         for update in updates:
+            if not isinstance(update, dict):
+                continue
             chat_id = str(update.get("chat_id") or "").strip()
             if not chat_id:
                 continue
 
             update_type = update.get("type")
-            message = update.get("new_message") or {}
+            message = update.get("new_message")
+            if not isinstance(message, dict):
+                if update_type == "NewMessage":
+                    continue
+                message = {}
             button_id = str((message.get("aux_data") or {}).get("button_id") or "").strip()
             if update_type == "NewMessage" and button_id == "poem_next":
                 self._handle_next_poem(update, chat_id, message, now)
@@ -380,6 +386,7 @@ class BridgeApp:
             poem_index, poem = random.choice(poem_choices)
             greeting = self._format_poem(poem_index, poem, greeting=True)
 
+            self.greeted_chats[chat_id] = now
             try:
                 self.client.send_message(chat_id, greeting, self._poem_keypad(poem))
             except Exception as exc:
@@ -390,7 +397,6 @@ class BridgeApp:
                 )
                 continue
 
-            self.greeted_chats[chat_id] = now
             self.last_poem_by_chat[chat_id] = poem_index
             self.state.record_greeting()
 
@@ -451,7 +457,7 @@ class BridgeApp:
                 }
             ],
             "resize_keyboard": True,
-            "one_time_keyboard": False,
+            "on_time_keyboard": False,
         }
 
     def send_text(self, body):
@@ -717,3 +723,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

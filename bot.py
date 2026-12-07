@@ -1,0 +1,511 @@
+import base64
+import binascii
+import hmac
+import json
+import os
+import signal
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib import error as urllib_error
+from urllib import parse as urllib_parse
+from urllib import request as urllib_request
+
+
+def utc_now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def sanitize(message, *secrets):
+    text = str(message)
+    for secret in secrets:
+        if secret:
+            text = text.replace(str(secret), "***")
+    return text[:1000]
+
+
+class RequestError(Exception):
+    def __init__(self, status, error, message="", payload=None):
+        super().__init__(message or error)
+        self.status = status
+        self.error = error
+        self.payload = payload
+
+
+class RubikaAPI:
+    def __init__(self, token, base_url="https://botapi.rubika.ir/v3", timeout=25):
+        self.token = token
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def call(self, method, payload=None):
+        url = f"{self.base_url}/{self.token}/{method}"
+        body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+        request = urllib_request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8")
+        except urllib_error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(
+                sanitize(f"Rubika {method} HTTP {exc.code}: {detail}", self.token)
+            ) from exc
+        except Exception as exc:
+            raise RuntimeError(sanitize(f"Rubika {method} failed: {exc}", self.token)) from exc
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Rubika {method} returned invalid JSON") from exc
+        if str(result.get("status", "")).upper() != "OK":
+            raise RuntimeError(f"Rubika {method} returned status {result.get('status')}")
+        return result.get("data") or {}
+
+    def get_me(self):
+        return self.call("getMe")
+
+    def get_updates(self, offset_id="", limit=20):
+        payload = {"limit": limit}
+        if offset_id:
+            payload["offset_id"] = offset_id
+        return self.call("getUpdates", payload)
+
+    def send_message(self, chat_id, text):
+        return self.call("sendMessage", {"chat_id": chat_id, "text": text})
+
+    def request_send_file(self, file_type):
+        return self.call("requestSendFile", {"type": file_type})
+
+    def upload_file(self, upload_url, file_bytes, file_name, mime_type):
+        boundary = "----RubikaBot" + uuid.uuid4().hex
+        safe_name = file_name.replace('"', "_").replace("\r", " ").replace("\n", " ")
+        prefix = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n"
+        ).encode("utf-8")
+        body = prefix + file_bytes + f"\r\n--{boundary}--\r\n".encode("ascii")
+        request = urllib_request.Request(
+            upload_url,
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8")
+        except urllib_error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(sanitize(f"Rubika upload HTTP {exc.code}: {detail}", self.token)) from exc
+        except Exception as exc:
+            raise RuntimeError(sanitize(f"Rubika upload failed: {exc}", self.token)) from exc
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("Rubika upload returned invalid JSON") from exc
+        if str(result.get("status", "")).upper() != "OK":
+            raise RuntimeError(f"Rubika upload returned status {result.get('status')}")
+        return result.get("data") or result
+
+    def send_file(self, chat_id, file_id, text=""):
+        payload = {"chat_id": chat_id, "file_id": file_id}
+        if text:
+            payload["text"] = text
+        return self.call("sendFile", payload)
+
+
+class BridgeState:
+    def __init__(self, max_updates=200):
+        self.lock = threading.RLock()
+        self.max_updates = max_updates
+        self.updates = []
+        self.offset = ""
+        self.connected = False
+        self.last_error = ""
+        self.last_poll_at = ""
+        self.last_poll_error = ""
+        self.bot = None
+        self.started_at = time.time()
+        self.requests = {}
+
+    def add_updates(self, updates):
+        with self.lock:
+            self.updates.extend(updates)
+            self.updates = self.updates[-self.max_updates :]
+
+    def set_offset(self, offset):
+        with self.lock:
+            self.offset = str(offset or "")
+
+    def get_offset(self):
+        with self.lock:
+            return self.offset
+
+    def set_connected(self, connected, error=""):
+        with self.lock:
+            self.connected = bool(connected)
+            self.last_error = str(error or "")
+
+    def set_poll_result(self, connected, error=""):
+        with self.lock:
+            self.connected = bool(connected)
+            self.last_error = str(error or "")
+            self.last_poll_at = utc_now()
+            self.last_poll_error = str(error or "")
+
+    def set_bot(self, bot):
+        with self.lock:
+            self.bot = bot
+
+    def status(self):
+        with self.lock:
+            return {
+                "ok": True,
+                "connected": self.connected,
+                "lastError": self.last_error,
+                "lastPollAt": self.last_poll_at,
+                "lastPollError": self.last_poll_error,
+                "bot": self.bot,
+                "offset": self.offset,
+                "cachedUpdates": len(self.updates),
+                "uptimeSeconds": round(time.time() - self.started_at, 1),
+            }
+
+    def cached_updates(self, limit):
+        with self.lock:
+            return list(self.updates[-limit:])
+
+    def begin_request(self, request_id):
+        with self.lock:
+            existing = self.requests.get(request_id)
+            if existing:
+                return existing
+            self.requests[request_id] = {"state": "in_progress"}
+            if len(self.requests) > 500:
+                for key in list(self.requests)[: len(self.requests) - 500]:
+                    self.requests.pop(key, None)
+            return None
+
+    def finish_request(self, request_id, status, payload):
+        with self.lock:
+            self.requests[request_id] = {"state": "done", "status": status, "payload": payload}
+
+
+class BridgeApp:
+    def __init__(self, config):
+        self.config = config
+        self.client = RubikaAPI(config["rubika_bot_token"], config["rubika_api_base"], config["request_timeout"])
+        self.state = BridgeState(config["max_updates"])
+        self.stop_event = threading.Event()
+        self.poller = None
+        self.poll_lock = threading.Lock()
+
+    def start(self):
+        self.poller = threading.Thread(target=self._run, daemon=True)
+        self.poller.start()
+
+    def _run(self):
+        try:
+            bot = self.client.get_me()
+            self.state.set_bot(bot.get("bot") or bot)
+            self.state.set_connected(True)
+        except Exception as exc:
+            self.state.set_connected(False, sanitize(exc, self.config["rubika_bot_token"]))
+        self._poll_loop()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.poller:
+            self.poller.join(timeout=5)
+
+    def _poll_loop(self):
+        while not self.stop_event.is_set():
+            try:
+                self.poll_once()
+            except Exception as exc:
+                self.state.set_poll_result(False, sanitize(exc, self.config["rubika_bot_token"]))
+            self.stop_event.wait(self.config["poll_interval"])
+
+    def poll_once(self):
+        with self.poll_lock:
+            try:
+                data = self.client.get_updates(self.state.get_offset(), self.config["poll_limit"])
+                updates = data.get("updates") or []
+                self.state.add_updates(updates)
+                next_offset = data.get("next_offset_id")
+                if next_offset:
+                    self.state.set_offset(next_offset)
+                self.state.set_poll_result(True)
+                return len(updates)
+            except Exception as exc:
+                self.state.set_poll_result(False, sanitize(exc, self.config["rubika_bot_token"]))
+                raise
+
+    def send_text(self, body):
+        chat_id = str(body.get("chat_id") or "").strip()
+        text = str(body.get("text") or "").strip()
+        request_id = str(body.get("request_id") or "").strip()
+        confirm = body.get("confirm") is True
+        if not chat_id or len(chat_id) > 128:
+            raise RequestError(400, "INVALID_CHAT_ID")
+        if not text or len(text) > 4000:
+            raise RequestError(400, "INVALID_TEXT")
+        if not request_id or not (8 <= len(request_id) <= 128):
+            raise RequestError(400, "INVALID_REQUEST_ID")
+        if not confirm:
+            return 400, {
+                "ok": False,
+                "error": "CONFIRMATION_REQUIRED",
+                "sent": False,
+                "preview": {"chat_id": chat_id, "text_preview": text[:120], "request_id": request_id},
+            }
+        return self._send_with_dedup(
+            request_id,
+            lambda: self.client.send_message(chat_id, text),
+            {"chat_id": chat_id},
+        )
+
+    def send_file(self, body):
+        chat_id = str(body.get("chat_id") or "").strip()
+        file_name = str(body.get("file_name") or "").strip()
+        mime_type = str(body.get("mime_type") or "application/octet-stream").strip()
+        caption = str(body.get("caption") or "").strip()
+        request_id = str(body.get("request_id") or "").strip()
+        confirm = body.get("confirm") is True
+        if not chat_id or len(chat_id) > 128:
+            raise RequestError(400, "INVALID_CHAT_ID")
+        if not file_name or len(file_name) > 180:
+            raise RequestError(400, "INVALID_FILE_NAME")
+        if not mime_type or len(mime_type) > 255 or "\r" in mime_type or "\n" in mime_type:
+            raise RequestError(400, "INVALID_MIME_TYPE")
+        if len(caption) > 4000:
+            raise RequestError(400, "INVALID_CAPTION")
+        if not request_id or not (8 <= len(request_id) <= 128):
+            raise RequestError(400, "INVALID_REQUEST_ID")
+        if not confirm:
+            return 400, {
+                "ok": False,
+                "error": "CONFIRMATION_REQUIRED",
+                "sent": False,
+                "preview": {"chat_id": chat_id, "file_name": file_name, "request_id": request_id},
+            }
+        try:
+            file_bytes = base64.b64decode(str(body.get("base64") or ""), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise RequestError(400, "INVALID_BASE64") from exc
+        if not file_bytes or len(file_bytes) > 6 * 1024 * 1024:
+            raise RequestError(400, "INVALID_FILE_SIZE")
+
+        def upload_and_send():
+            file_type = "File"
+            if mime_type.startswith("image/"):
+                file_type = "Gif" if mime_type == "image/gif" else "Image"
+            elif mime_type.startswith("audio/"):
+                file_type = "Voice" if mime_type in ("audio/ogg", "audio/opus") else "Music"
+            ticket = self.client.request_send_file(file_type)
+            upload_url = ticket.get("upload_url")
+            if not upload_url:
+                raise RuntimeError("Rubika did not return an upload URL")
+            uploaded = self.client.upload_file(upload_url, file_bytes, file_name, mime_type)
+            file_id = uploaded.get("file_id")
+            if not file_id:
+                raise RuntimeError("Rubika did not return a file_id")
+            return self.client.send_file(chat_id, file_id, caption)
+
+        return self._send_with_dedup(
+            request_id,
+            upload_and_send,
+            {"chat_id": chat_id, "file_name": file_name},
+        )
+
+    def _send_with_dedup(self, request_id, operation, meta):
+        existing = self.state.begin_request(request_id)
+        if existing:
+            if existing["state"] == "in_progress":
+                return 409, {"ok": False, "error": "REQUEST_IN_PROGRESS", "request_id": request_id}
+            payload = dict(existing.get("payload") or {})
+            payload["duplicate"] = True
+            return existing.get("status") or 200, payload
+        try:
+            result = operation()
+        except Exception as exc:
+            payload = {
+                "ok": False,
+                "error": "SEND_UNCERTAIN",
+                "sent": None,
+                "delivery": "uncertain",
+                "request_id": request_id,
+                "message": sanitize(exc, self.config["rubika_bot_token"]),
+                **meta,
+            }
+            self.state.finish_request(request_id, 502, payload)
+            return 502, payload
+        payload = {
+            "ok": True,
+            "sent": True,
+            "request_id": request_id,
+            "result": result,
+            **meta,
+        }
+        self.state.finish_request(request_id, 200, payload)
+        return 200, payload
+
+
+def create_server(app, bridge_token, port):
+    owner = app
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "RubikaBotCloud/1.0"
+
+        def log_message(self, fmt, *args):
+            print(f"{utc_now()} {fmt % args}", flush=True)
+
+        def _send(self, status, payload, content_type="application/json; charset=utf-8"):
+            if isinstance(payload, (dict, list)):
+                payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            elif isinstance(payload, str):
+                payload = payload.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _auth(self):
+            header = self.headers.get("Authorization", "")
+            if not header.lower().startswith("bearer "):
+                return False
+            provided = header[7:].strip().encode("utf-8")
+            expected = bridge_token.encode("utf-8")
+            return hmac.compare_digest(provided, expected)
+
+        def _json(self, max_bytes=9 * 1024 * 1024):
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError as exc:
+                raise RequestError(400, "INVALID_CONTENT_LENGTH") from exc
+            if length <= 0:
+                return {}
+            if length > max_bytes:
+                raise RequestError(413, "PAYLOAD_TOO_LARGE")
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RequestError(400, "INVALID_JSON") from exc
+            if not isinstance(payload, dict):
+                raise RequestError(400, "INVALID_JSON_OBJECT")
+            return payload
+
+        def do_GET(self):
+            parsed = urllib_parse.urlparse(self.path)
+            if parsed.path == "/health":
+                return self._send(200, {"ok": True, "service": "Rubika Bot Cloud", "timestamp": utc_now()})
+            if not self._auth():
+                return self._send(401, {"ok": False, "error": "UNAUTHORIZED"})
+            try:
+                if parsed.path == "/status":
+                    return self._send(200, owner.state.status())
+                if parsed.path == "/updates":
+                    try:
+                        limit = min(200, max(1, int(urllib_parse.parse_qs(parsed.query).get("limit", ["50"])[0])))
+                    except (TypeError, ValueError) as exc:
+                        raise RequestError(400, "INVALID_QUERY") from exc
+                    return self._send(200, {"ok": True, "updates": owner.state.cached_updates(limit)})
+                return self._send(404, {"ok": False, "error": "NOT_FOUND"})
+            except RequestError as exc:
+                return self._send(exc.status, {"ok": False, "error": exc.error, "message": str(exc)})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": "INTERNAL_ERROR", "message": sanitize(exc, owner.config["rubika_bot_token"])})
+
+        def do_POST(self):
+            path = urllib_parse.urlparse(self.path).path
+            if not self._auth():
+                return self._send(401, {"ok": False, "error": "UNAUTHORIZED"})
+            try:
+                if path == "/poll":
+                    self._json(1024)
+                    count = owner.poll_once()
+                    return self._send(200, {"ok": True, "newUpdates": count})
+                if path == "/send":
+                    status, payload = owner.send_text(self._json(64 * 1024))
+                    return self._send(status, payload)
+                if path == "/send-file":
+                    status, payload = owner.send_file(self._json())
+                    return self._send(status, payload)
+                return self._send(404, {"ok": False, "error": "NOT_FOUND"})
+            except RequestError as exc:
+                return self._send(exc.status, {"ok": False, "error": exc.error, "message": str(exc)})
+            except Exception as exc:
+                return self._send(500, {"ok": False, "error": "INTERNAL_ERROR", "message": sanitize(exc, owner.config["rubika_bot_token"])})
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    return server
+
+
+def load_config():
+    token = os.environ.get("RUBIKA_BOT_TOKEN", "").strip()
+    bridge_token = os.environ.get("BRIDGE_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("RUBIKA_BOT_TOKEN is required")
+    if not bridge_token:
+        raise RuntimeError("BRIDGE_TOKEN is required")
+    if len(bridge_token) < 32:
+        raise RuntimeError("BRIDGE_TOKEN must be at least 32 characters")
+
+    def env_int(name, default, minimum, maximum):
+        raw = os.environ.get(name, str(default))
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise RuntimeError(f"{name} must be an integer") from exc
+        if not minimum <= value <= maximum:
+            raise RuntimeError(f"{name} must be between {minimum} and {maximum}")
+        return value
+
+    return {
+        "rubika_bot_token": token,
+        "bridge_token": bridge_token,
+        "port": env_int("PORT", 8080, 1, 65535),
+        "poll_interval": env_int("POLL_INTERVAL", 4, 1, 3600),
+        "poll_limit": env_int("POLL_LIMIT", 20, 1, 100),
+        "request_timeout": env_int("REQUEST_TIMEOUT", 25, 1, 120),
+        "max_updates": env_int("MAX_UPDATES", 200, 1, 5000),
+        "rubika_api_base": os.environ.get("RUBIKA_API_BASE", "https://botapi.rubika.ir/v3"),
+    }
+
+
+def main():
+    config = load_config()
+    app = BridgeApp(config)
+    server = create_server(app, config["bridge_token"], config["port"])
+    app.start()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    print(f"{utc_now()} Rubika Bot Cloud listening on port {config['port']}", flush=True)
+
+    def shutdown(*_args):
+        app.stop()
+        server.shutdown()
+        server.server_close()
+
+    signal.signal(signal.SIGTERM, lambda *_args: threading.Thread(target=shutdown, daemon=True).start())
+    signal.signal(signal.SIGINT, lambda *_args: threading.Thread(target=shutdown, daemon=True).start())
+    try:
+        while True:
+            time.sleep(3600)
+    finally:
+        app.stop()
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

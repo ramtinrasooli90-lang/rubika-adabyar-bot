@@ -22,6 +22,7 @@ class FakeRubikaClient:
         self.send_attempts = 0
         self.fail_send = False
         self.fail_keypad_send = False
+        self.fail_api_send = False
 
     def get_me(self):
         return {"bot": {"bot_id": "bot-1", "bot_username": "TestBot"}}
@@ -33,6 +34,8 @@ class FakeRubikaClient:
         self.send_attempts += 1
         if self.fail_send:
             raise RuntimeError("simulated send failure")
+        if self.fail_api_send:
+            raise RubikaAPIError("RATE_LIMIT")
         if self.fail_keypad_send and inline_keypad:
             raise RubikaAPIError("simulated keypad rejection")
         self.sent_messages.append((chat_id, text))
@@ -195,6 +198,17 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertEqual(app.client.sent_keypads, [None])
         self.assertEqual(app.state.status()["greetingsSent"], 1)
 
+    def test_general_api_error_does_not_trigger_fallback(self):
+        app = make_app()
+        app.client.fail_api_send = True
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": int(time.time())}
+        ]
+        app.poll_once()
+        self.assertEqual(app.client.sent_messages, [])
+        self.assertEqual(app.client.send_attempts, 1)
+        self.assertEqual(app.state.status()["greetingsSent"], 0)
+
     def test_duplicate_next_poem_callback_sends_only_once(self):
         app = make_app()
         now = int(time.time())
@@ -216,6 +230,30 @@ class BridgeLogicTests(unittest.TestCase):
         app.poll_once()
         app.poll_once()
         self.assertEqual(len(app.client.sent_messages), 2)
+
+    def test_uncertain_next_poem_failure_is_not_retried(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}
+        ]
+        app.poll_once()
+        app.client.fail_send = True
+        callback = {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "update_time": int(time.time()),
+            "new_message": {
+                "message_id": "callback-uncertain",
+                "text": "",
+                "aux_data": {"button_id": "poem_next"},
+            },
+        }
+        app.client.updates = [callback]
+        app.poll_once()
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 1)
+        self.assertEqual(app.client.send_attempts, 2)
 
     def test_old_next_poem_callback_is_ignored(self):
         app = make_app()

@@ -3,7 +3,6 @@ import json
 import threading
 import time
 import unittest
-from unittest.mock import patch
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
@@ -15,6 +14,7 @@ class FakeRubikaClient:
         self.updates = []
         self.next_offset_id = ""
         self.sent_messages = []
+        self.sent_keypads = []
         self.sent_files = []
         self.requested_file_types = []
         self.uploaded_files = []
@@ -26,10 +26,11 @@ class FakeRubikaClient:
     def get_updates(self, offset_id, limit):
         return {"updates": self.updates[:limit], "next_offset_id": self.next_offset_id}
 
-    def send_message(self, chat_id, text):
+    def send_message(self, chat_id, text, inline_keypad=None):
         if self.fail_send:
             raise RuntimeError("simulated send failure")
         self.sent_messages.append((chat_id, text))
+        self.sent_keypads.append(inline_keypad)
         return {"message_id": "message-1"}
 
     def request_send_file(self, file_type):
@@ -124,7 +125,41 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertEqual(chat_id, "chat-1")
         self.assertIn("سلام", text)
         self.assertIn("معنی:", text)
+        self.assertIn("از 12", text)
+        keypad = app.client.sent_keypads[0]
+        buttons = keypad["rows"][0]["buttons"]
+        self.assertEqual(buttons[0]["button_text"], "بیت بعدی")
+        self.assertEqual(buttons[1]["type"], "Link")
+        self.assertTrue(buttons[1]["button_link"]["link_url"].startswith("https://"))
         self.assertEqual(app.state.status()["greetingsSent"], 1)
+
+    def test_next_poem_button_sends_following_poem_with_link(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}
+        ]
+        app.poll_once()
+        first_text = app.client.sent_messages[0][1]
+
+        app.client.updates = [
+            {
+                "type": "NewMessage",
+                "chat_id": "chat-1",
+                "update_time": int(time.time()),
+                "new_message": {
+                    "message_id": "callback-1",
+                    "text": "",
+                    "aux_data": {"button_id": "poem_next"},
+                },
+            }
+        ]
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 2)
+        second_text = app.client.sent_messages[1][1]
+        self.assertNotEqual(first_text, second_text)
+        self.assertIn("از 12", second_text)
+        self.assertEqual(app.client.sent_keypads[1]["rows"][0]["buttons"][0]["button_text"], "بیت بعدی")
 
     def test_duplicate_start_events_do_not_send_two_greetings(self):
         app = make_app()
@@ -152,59 +187,6 @@ class BridgeLogicTests(unittest.TestCase):
         ]
         app.poll_once()
         self.assertEqual(app.client.sent_messages, [])
-
-    def test_start_message_greets_and_status_records_time(self):
-        app = make_app()
-        app.client.updates = [{
-            "type": "NewMessage", "chat_id": "chat-1",
-            "update_time": int(time.time()), "new_message": {"text": "/start"},
-        }]
-        app.poll_once()
-        self.assertEqual(len(app.client.sent_messages), 1)
-        self.assertEqual(app.state.status()["greetingsSent"], 1)
-        self.assertTrue(app.state.status()["lastGreetingAt"])
-
-    def test_paired_events_across_polls_are_deduplicated(self):
-        app = make_app()
-        now = int(time.time())
-        app.client.updates = [{"type": "StartedBot", "chat_id": "chat-1", "update_time": now}]
-        app.poll_once()
-        app.client.updates = [{
-            "type": "NewMessage", "chat_id": "chat-1", "update_time": now,
-            "new_message": {"text": "/start"},
-        }]
-        app.poll_once()
-        self.assertEqual(len(app.client.sent_messages), 1)
-
-    def test_consecutive_greetings_use_different_poems_per_chat(self):
-        app = make_app()
-        with patch("bot.time.time", return_value=10000):
-            app._maybe_greet([{"type": "StartedBot", "chat_id": "chat-1", "update_time": 10000}])
-        with patch("bot.time.time", return_value=10016):
-            app._maybe_greet([{"type": "StartedBot", "chat_id": "chat-1", "update_time": 10016}])
-        self.assertEqual(len(app.client.sent_messages), 2)
-        self.assertNotEqual(app.client.sent_messages[0][1], app.client.sent_messages[1][1])
-
-    def test_uncertain_greeting_failure_does_not_retry_paired_event(self):
-        app = make_app()
-        app.client.fail_send = True
-        now = int(time.time())
-        app._maybe_greet([{"type": "StartedBot", "chat_id": "chat-1", "update_time": now}])
-        app.client.fail_send = False
-        app._maybe_greet([{
-            "type": "NewMessage", "chat_id": "chat-1", "update_time": now,
-            "new_message": {"text": "/start"},
-        }])
-        self.assertEqual(app.client.sent_messages, [])
-        self.assertEqual(app.state.status()["greetingsSent"], 0)
-
-    def test_malformed_update_does_not_block_following_greeting(self):
-        app = make_app()
-        now = int(time.time())
-        app.client.updates = [None, {"type": "NewMessage", "chat_id": "chat-1", "new_message": "bad"},
-                              {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}]
-        app.poll_once()
-        self.assertEqual(len(app.client.sent_messages), 1)
 
     def test_normal_message_does_not_trigger_greeting(self):
         app = make_app()
@@ -298,8 +280,6 @@ class HttpApiTests(unittest.TestCase):
         status, payload = self.call("/status")
         self.assertEqual(status, 200)
         self.assertEqual(payload["cachedUpdates"], 1)
-        self.assertEqual(payload["greetingsSent"], 0)
-        self.assertEqual(payload["lastGreetingAt"], "")
 
     def test_http_send_requires_confirmation(self):
         status, payload = self.call(

@@ -395,7 +395,15 @@ class BridgeApp:
                     f"{sanitize(exc, self.config['rubika_bot_token'])}",
                     flush=True,
                 )
-                continue
+                try:
+                    self.client.send_message(chat_id, greeting)
+                except Exception as fallback_exc:
+                    print(
+                        f"{utc_now()} Greeting fallback failed for {chat_id}: "
+                        f"{sanitize(fallback_exc, self.config['rubika_bot_token'])}",
+                        flush=True,
+                    )
+                    continue
 
             self.last_poem_by_chat[chat_id] = poem_index
             self.state.record_greeting()
@@ -425,7 +433,15 @@ class BridgeApp:
                 f"{sanitize(exc, self.config['rubika_bot_token'])}",
                 flush=True,
             )
-            return
+            try:
+                self.client.send_message(chat_id, text)
+            except Exception as fallback_exc:
+                print(
+                    f"{utc_now()} Next poem fallback failed for {chat_id}: "
+                    f"{sanitize(fallback_exc, self.config['rubika_bot_token'])}",
+                    flush=True,
+                )
+                return
 
         self.processed_callbacks.add(callback_key)
         if len(self.processed_callbacks) > 500:
@@ -438,7 +454,8 @@ class BridgeApp:
             f"{prefix}بیت {poem_index + 1} از {len(POEMS)}\n\n"
             f"{poem['text']}\n\n"
             f"— {poem['poet']}\n\n"
-            f"معنی:\n{poem['meaning']}"
+            f"معنی:\n{poem['meaning']}\n\n"
+            f"ادامهٔ شعر:\n{poem['url']}"
         )
 
     def _poem_keypad(self, poem):
@@ -456,8 +473,6 @@ class BridgeApp:
                     ]
                 }
             ],
-            "resize_keyboard": True,
-            "on_time_keyboard": False,
         }
 
     def send_text(self, body):

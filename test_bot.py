@@ -20,6 +20,7 @@ class FakeRubikaClient:
         self.requested_file_types = []
         self.uploaded_files = []
         self.fail_send = False
+        self.fail_keypad_send = False
 
     def get_me(self):
         return {"bot": {"bot_id": "bot-1", "bot_username": "TestBot"}}
@@ -30,6 +31,8 @@ class FakeRubikaClient:
     def send_message(self, chat_id, text, inline_keypad=None):
         if self.fail_send:
             raise RuntimeError("simulated send failure")
+        if self.fail_keypad_send and inline_keypad:
+            raise RuntimeError("simulated keypad rejection")
         self.sent_messages.append((chat_id, text))
         self.sent_keypads.append(inline_keypad)
         return {"message_id": "message-1"}
@@ -138,9 +141,7 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertIn("از 12", text)
         keypad = app.client.sent_keypads[0]
         buttons = keypad["rows"][0]["buttons"]
-        self.assertTrue(keypad["resize_keyboard"])
-        self.assertFalse(keypad["on_time_keyboard"])
-        self.assertNotIn("one_time_keyboard", keypad)
+        self.assertEqual(set(keypad), {"rows"})
         self.assertEqual(buttons[0]["button_text"], "بیت بعدی")
         self.assertEqual(buttons[1]["type"], "Link")
         self.assertTrue(buttons[1]["button_link"]["link_url"].startswith("https://"))
@@ -178,6 +179,19 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertNotEqual(first_text, second_text)
         self.assertIn("از 12", second_text)
         self.assertEqual(app.client.sent_keypads[1]["rows"][0]["buttons"][0]["button_text"], "بیت بعدی")
+
+    def test_keypad_failure_falls_back_to_plain_message_with_link(self):
+        app = make_app()
+        app.client.fail_keypad_send = True
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": int(time.time())}
+        ]
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 1)
+        self.assertIn("ادامهٔ شعر:", app.client.sent_messages[0][1])
+        self.assertIn("https://ganjoor.net/", app.client.sent_messages[0][1])
+        self.assertEqual(app.client.sent_keypads, [None])
+        self.assertEqual(app.state.status()["greetingsSent"], 1)
 
     def test_duplicate_next_poem_callback_sends_only_once(self):
         app = make_app()

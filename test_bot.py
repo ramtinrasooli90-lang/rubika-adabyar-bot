@@ -141,18 +141,19 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertEqual(len(app.client.sent_messages), 1)
         chat_id, text = app.client.sent_messages[0]
         self.assertEqual(chat_id, "chat-1")
-        self.assertIn("سلام", text)
+        self.assertNotIn("سلام", text)
+        self.assertNotIn("از 12", text)
         self.assertIn("معنی:", text)
-        self.assertIn("از 12", text)
         keypad = app.client.sent_keypads[0]
         buttons = keypad["rows"][0]["buttons"]
         self.assertEqual(set(keypad), {"rows"})
+        self.assertEqual(buttons[0]["button_id"], "poem_next")
         self.assertEqual(buttons[0]["button_text"], "بیت بعدی")
         self.assertEqual(buttons[1]["type"], "Link")
-        self.assertTrue(buttons[1]["button_link"]["link_url"].startswith("https://"))
-        self.assertNotIn("/search?", buttons[1]["button_link"]["link_url"])
+        self.assertTrue(buttons[1]["button_url"].startswith("https://"))
+        self.assertNotIn("/search?", buttons[1]["button_url"])
         self.assertEqual(
-            buttons[1]["button_link"]["link_url"],
+            buttons[1]["button_url"],
             POEMS[app.last_poem_by_chat["chat-1"]]["url"],
         )
         self.assertEqual(app.state.status()["greetingsSent"], 1)
@@ -182,7 +183,7 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertEqual(len(app.client.sent_messages), 2)
         second_text = app.client.sent_messages[1][1]
         self.assertNotEqual(first_text, second_text)
-        self.assertIn("از 12", second_text)
+        self.assertNotIn("از 12", second_text)
         self.assertEqual(app.client.sent_keypads[1]["rows"][0]["buttons"][0]["button_text"], "بیت بعدی")
 
     def test_keypad_failure_falls_back_to_plain_message_with_link(self):

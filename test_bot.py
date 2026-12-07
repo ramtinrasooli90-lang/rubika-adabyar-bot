@@ -7,7 +7,7 @@ from unittest.mock import patch
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
-from bot import BridgeApp, create_server, load_config
+from bot import POEMS, BridgeApp, create_server, load_config
 
 
 class FakeRubikaClient:
@@ -15,6 +15,7 @@ class FakeRubikaClient:
         self.updates = []
         self.next_offset_id = ""
         self.sent_messages = []
+        self.sent_keypads = []
         self.sent_files = []
         self.requested_file_types = []
         self.uploaded_files = []
@@ -26,10 +27,11 @@ class FakeRubikaClient:
     def get_updates(self, offset_id, limit):
         return {"updates": self.updates[:limit], "next_offset_id": self.next_offset_id}
 
-    def send_message(self, chat_id, text):
+    def send_message(self, chat_id, text, inline_keypad=None):
         if self.fail_send:
             raise RuntimeError("simulated send failure")
         self.sent_messages.append((chat_id, text))
+        self.sent_keypads.append(inline_keypad)
         return {"message_id": "message-1"}
 
     def request_send_file(self, file_type):
@@ -62,6 +64,15 @@ def make_app():
 
 
 class BridgeLogicTests(unittest.TestCase):
+    def test_poem_library_has_twelve_poems_from_nine_poets_with_direct_links(self):
+        self.assertEqual(len(POEMS), 12)
+        self.assertEqual(len({poem["poet"] for poem in POEMS}), 9)
+        for poem in POEMS:
+            with self.subTest(poet=poem["poet"]):
+                self.assertTrue(poem["url"].startswith("https://ganjoor.net/"))
+                self.assertNotIn("/search?", poem["url"])
+                self.assertNotIn("?", poem["url"])
+
     def test_send_requires_confirmation(self):
         app = make_app()
         status, payload = app.send_text(
@@ -124,7 +135,88 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertEqual(chat_id, "chat-1")
         self.assertIn("سلام", text)
         self.assertIn("معنی:", text)
+        self.assertIn("از 12", text)
+        keypad = app.client.sent_keypads[0]
+        buttons = keypad["rows"][0]["buttons"]
+        self.assertTrue(keypad["resize_keyboard"])
+        self.assertFalse(keypad["on_time_keyboard"])
+        self.assertNotIn("one_time_keyboard", keypad)
+        self.assertEqual(buttons[0]["button_text"], "بیت بعدی")
+        self.assertEqual(buttons[1]["type"], "Link")
+        self.assertTrue(buttons[1]["button_link"]["link_url"].startswith("https://"))
+        self.assertNotIn("/search?", buttons[1]["button_link"]["link_url"])
+        self.assertEqual(
+            buttons[1]["button_link"]["link_url"],
+            POEMS[app.last_poem_by_chat["chat-1"]]["url"],
+        )
         self.assertEqual(app.state.status()["greetingsSent"], 1)
+
+    def test_next_poem_button_sends_following_poem_with_link(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}
+        ]
+        app.poll_once()
+        first_text = app.client.sent_messages[0][1]
+
+        app.client.updates = [
+            {
+                "type": "NewMessage",
+                "chat_id": "chat-1",
+                "update_time": int(time.time()),
+                "new_message": {
+                    "message_id": "callback-1",
+                    "text": "",
+                    "aux_data": {"button_id": "poem_next"},
+                },
+            }
+        ]
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 2)
+        second_text = app.client.sent_messages[1][1]
+        self.assertNotEqual(first_text, second_text)
+        self.assertIn("از 12", second_text)
+        self.assertEqual(app.client.sent_keypads[1]["rows"][0]["buttons"][0]["button_text"], "بیت بعدی")
+
+    def test_duplicate_next_poem_callback_sends_only_once(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}
+        ]
+        app.poll_once()
+        callback = {
+            "type": "NewMessage",
+            "chat_id": "chat-1",
+            "update_time": int(time.time()),
+            "new_message": {
+                "message_id": "callback-duplicate",
+                "text": "",
+                "aux_data": {"button_id": "poem_next"},
+            },
+        }
+        app.client.updates = [callback]
+        app.poll_once()
+        app.poll_once()
+        self.assertEqual(len(app.client.sent_messages), 2)
+
+    def test_old_next_poem_callback_is_ignored(self):
+        app = make_app()
+        app.client.updates = [
+            {
+                "type": "NewMessage",
+                "chat_id": "chat-1",
+                "update_time": int(time.time()) - 3600,
+                "new_message": {
+                    "message_id": "callback-old",
+                    "text": "",
+                    "aux_data": {"button_id": "poem_next"},
+                },
+            }
+        ]
+        app.poll_once()
+        self.assertEqual(app.client.sent_messages, [])
 
     def test_duplicate_start_events_do_not_send_two_greetings(self):
         app = make_app()
@@ -324,3 +416,4 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

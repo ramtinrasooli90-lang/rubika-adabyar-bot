@@ -19,46 +19,73 @@ POEMS = [
         "poet": "حافظ",
         "text": "الا یا ایها الساقی ادر کاسا و ناولها\nکه عشق آسان نمود اول ولی افتاد مشکلها",
         "meaning": "عشق در نگاه اول آسان به نظر می‌رسد، اما ورود به آن دردها و دشواری‌های بسیاری دارد.",
+        "url": "https://ganjoor.net/hafez/ghazal/sh1",
     },
     {
         "poet": "سعدی",
         "text": "بنی‌آدم اعضای یکدیگرند\nکه در آفرینش ز یک گوهرند",
         "meaning": "تمام انسان‌ها اعضای یک بدن‌اند و از یک اصل و ماهیت مشترک آفریده شده‌اند.",
+        "url": "https://ganjoor.net/saadi/golestan/gbab1/sh10",
     },
     {
         "poet": "مولانا",
-        "text": "چه تدبیر ای مسلمانان که من خود را نمی‌دانم\nنه ترسا و یهودم من نه گبرم نه مسلمانم",
-        "meaning": "هویت واقعی انسان محدود به برچسب‌های مذهبی و گروهی نیست؛ انسان فراتر از این نام‌هاست.",
+        "text": "ای کرده تو مهمانم در پیش درآ جانم\nزان روی که حیرانم من خانه نمی‌دانم",
+        "meaning": "در حیرت و سرگشتگی، شاعر از یار می‌خواهد راه خانهٔ دلش را نشان دهد.",
+        "url": "https://ganjoor.net/moulavi/shams/ghazalsh/sh1465",
     },
     {
         "poet": "خیام",
         "text": "این قافلهٔ عمر عجب می‌گذرد\nدریاب دمی که با طرب می‌گذرد",
         "meaning": "کاروان عمر شتابان می‌گذرد؛ لحظه‌های شاد زندگی را دریاب.",
+        "url": "https://ganjoor.net/khayyam/robaee/sh66",
     },
     {
         "poet": "فردوسی",
         "text": "توانا بود هر که دانا بود\nز دانش دل پیر برنا بود",
         "meaning": "قدرت واقعی با دانش است؛ دانایی حتی دل پیر و خسته را جوان و سرزنده می‌کند.",
+        "url": "https://ganjoor.net/ferdousi/shahname/aghaz/sh1",
     },
     {
-        "poet": "نظامی",
+        "poet": "شیخ محمود شبستری",
         "text": "به نام آن که جان را فکرت آموخت\nچراغ دل به نور جان برافروخت",
         "meaning": "خداوند به جان، اندیشه آموخت و دل را با نور جان روشن کرد.",
+        "url": "https://ganjoor.net/shabestari/golshaneraz/sh1",
     },
     {
         "poet": "عطار",
         "text": "برو بند قفس بشکن که بازان را قفس نبود",
         "meaning": "برای روح آزاد، قفس‌های محدودکننده سزاوار نیست؛ راه آزادی را پیدا کن.",
+        "url": "https://ganjoor.net/attar/divana/ghasidea/sh29",
     },
     {
         "poet": "بابا طاهر",
         "text": "اگر یار مرا دیدی به خلوت\nبگو ای بی‌وفا ای بی‌مروت",
         "meaning": "شاعر از بی‌وفایی و بی‌مروتی یار شکایت می‌کند و عمق زخم دلش را بیان می‌سازد.",
+        "url": "https://ganjoor.net/babataher/2beytiha/sh3",
     },
     {
         "poet": "صائب تبریزی",
         "text": "این چه حرفی است که در عالم بالاست بهشت\nهرجا وقت خوش افتاد، همانجاست بهشت",
         "meaning": "بهشت همیشه جای دیگری نیست؛ گاهی در لحظه‌های شاد و آرامش درونی پیدا می‌شود.",
+        "url": "https://ganjoor.net/saeb/divan-saeb/ghazalkasa/sh1632",
+    },
+    {
+        "poet": "عطار",
+        "text": "مرغ جانم پر ندارد چون کنم چون بر پرم",
+        "meaning": "مرغ جان در این قفس تن فرود آمده و برای پرواز به سوی آرامش، بال و پر ندارد.",
+        "url": "https://ganjoor.net/attar/divana/ghasidea/sh23",
+    },
+    {
+        "poet": "بابا طاهر",
+        "text": "نپرسی حال یار دلفکارت\nکه هجران چون کند با روزگارت",
+        "meaning": "شاعر از بی‌توجهی یار شکایت می‌کند و می‌گوید دوری چطور روزگارش را تلخ کرده است.",
+        "url": "https://ganjoor.net/babataher/2beytiha/sh7",
+    },
+    {
+        "poet": "صائب تبریزی",
+        "text": "یک عمر می‌توان سخن از زلف یار گفت\nدر بند آن مباش که مضمون نمانده است",
+        "meaning": "دربارهٔ زیبایی یار می‌توان سخن‌های بسیار گفت، اما نباید انسان در همین سخن گم شود و فراموش کند که مضمون نهایی چیست.",
+        "url": "https://ganjoor.net/saeb/divan-saeb/takbeit/sh442/",
     },
 ]
 
@@ -125,8 +152,11 @@ class RubikaAPI:
             payload["offset_id"] = offset_id
         return self.call("getUpdates", payload)
 
-    def send_message(self, chat_id, text):
-        return self.call("sendMessage", {"chat_id": chat_id, "text": text})
+    def send_message(self, chat_id, text, inline_keypad=None):
+        payload = {"chat_id": chat_id, "text": text}
+        if inline_keypad:
+            payload["inline_keypad"] = inline_keypad
+        return self.call("sendMessage", payload)
 
     def request_send_file(self, file_type):
         return self.call("requestSendFile", {"type": file_type})
@@ -265,6 +295,7 @@ class BridgeApp:
         self.poll_lock = threading.Lock()
         self.greeted_chats = {}
         self.last_poem_by_chat = {}
+        self.processed_callbacks = set()
 
     def start(self):
         self.poller = threading.Thread(target=self._run, daemon=True)
@@ -309,20 +340,27 @@ class BridgeApp:
                 raise
 
     def _maybe_greet(self, updates):
+        now = time.time()
         for update in updates:
             if not isinstance(update, dict):
                 continue
-            now = time.time()
             chat_id = str(update.get("chat_id") or "").strip()
             if not chat_id:
                 continue
 
             update_type = update.get("type")
+            message = update.get("new_message")
+            if not isinstance(message, dict):
+                if update_type == "NewMessage":
+                    continue
+                message = {}
+            button_id = str((message.get("aux_data") or {}).get("button_id") or "").strip()
+            if update_type == "NewMessage" and button_id == "poem_next":
+                self._handle_next_poem(update, chat_id, message, now)
+                continue
+
             is_start = update_type == "StartedBot"
             if update_type == "NewMessage":
-                message = update.get("new_message")
-                if not isinstance(message, dict):
-                    continue
                 text = str(message.get("text") or "").strip()
                 is_start = text == "/start" or text.startswith("/start ") or text.startswith("/start@")
             if not is_start:
@@ -346,21 +384,14 @@ class BridgeApp:
                 if index != last_poem_index
             ]
             poem_index, poem = random.choice(poem_choices)
-            greeting = (
-                "سلام! خوش آمدی به ادب یار 🌹\n\n"
-                f"{poem['text']}\n\n"
-                f"— {poem['poet']}\n\n"
-                f"معنی:\n{poem['meaning']}"
-            )
+            greeting = self._format_poem(poem_index, poem, greeting=True)
 
-            # A timeout can mean the message was delivered. Suppress a paired
-            # start event even after an uncertain failure to avoid a duplicate.
             self.greeted_chats[chat_id] = now
             try:
-                self.client.send_message(chat_id, greeting)
+                self.client.send_message(chat_id, greeting, self._poem_keypad(poem))
             except Exception as exc:
                 print(
-                    f"{utc_now()} Greeting delivery uncertain: "
+                    f"{utc_now()} Greeting failed for {chat_id}: "
                     f"{sanitize(exc, self.config['rubika_bot_token'])}",
                     flush=True,
                 )
@@ -368,6 +399,66 @@ class BridgeApp:
 
             self.last_poem_by_chat[chat_id] = poem_index
             self.state.record_greeting()
+
+    def _handle_next_poem(self, update, chat_id, message, now):
+        try:
+            event_time = int(update.get("update_time") or 0)
+        except (TypeError, ValueError):
+            event_time = 0
+        if not event_time or abs(now - event_time) > 600:
+            return
+
+        message_id = str(message.get("message_id") or "").strip()
+        callback_key = f"{chat_id}:{message_id}:poem_next"
+        if callback_key in self.processed_callbacks:
+            return
+
+        last_poem_index = self.last_poem_by_chat.get(chat_id, -1)
+        poem_index = (last_poem_index + 1) % len(POEMS)
+        poem = POEMS[poem_index]
+        text = self._format_poem(poem_index, poem)
+        try:
+            self.client.send_message(chat_id, text, self._poem_keypad(poem))
+        except Exception as exc:
+            print(
+                f"{utc_now()} Next poem failed for {chat_id}: "
+                f"{sanitize(exc, self.config['rubika_bot_token'])}",
+                flush=True,
+            )
+            return
+
+        self.processed_callbacks.add(callback_key)
+        if len(self.processed_callbacks) > 500:
+            self.processed_callbacks.pop()
+        self.last_poem_by_chat[chat_id] = poem_index
+
+    def _format_poem(self, poem_index, poem, greeting=False):
+        prefix = "سلام! خوش آمدی به ادب یار 🌹\n\n" if greeting else ""
+        return (
+            f"{prefix}بیت {poem_index + 1} از {len(POEMS)}\n\n"
+            f"{poem['text']}\n\n"
+            f"— {poem['poet']}\n\n"
+            f"معنی:\n{poem['meaning']}"
+        )
+
+    def _poem_keypad(self, poem):
+        return {
+            "rows": [
+                {
+                    "buttons": [
+                        {"id": "poem_next", "type": "Simple", "button_text": "بیت بعدی"},
+                        {
+                            "id": "poem_link",
+                            "type": "Link",
+                            "button_text": "ادامهٔ شعر",
+                            "button_link": {"type": "url", "link_url": poem["url"]},
+                        },
+                    ]
+                }
+            ],
+            "resize_keyboard": True,
+            "on_time_keyboard": False,
+        }
 
     def send_text(self, body):
         chat_id = str(body.get("chat_id") or "").strip()
@@ -632,3 +723,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -393,7 +393,7 @@ class BridgeApp:
                 if index != last_poem_index
             ]
             poem_index, poem = random.choice(poem_choices)
-            greeting = self._format_poem(poem_index, poem, greeting=True)
+            greeting = self._format_poem(poem)
 
             self.greeted_chats[chat_id] = now
             try:
@@ -450,7 +450,7 @@ class BridgeApp:
         last_poem_index = self.last_poem_by_chat.get(chat_id, -1)
         poem_index = (last_poem_index + 1) % len(POEMS)
         poem = POEMS[poem_index]
-        text = self._format_poem(poem_index, poem)
+        text = self._format_poem(poem)
         try:
             self.client.send_message(chat_id, text, self._poem_keypad(poem))
         except RubikaAPIError as exc:
@@ -485,10 +485,8 @@ class BridgeApp:
 
         self.last_poem_by_chat[chat_id] = poem_index
 
-    def _format_poem(self, poem_index, poem, greeting=False):
-        prefix = "سلام! خوش آمدی به ادب یار 🌹\n\n" if greeting else ""
+    def _format_poem(self, poem):
         return (
-            f"{prefix}بیت {poem_index + 1} از {len(POEMS)}\n\n"
             f"{poem['text']}\n\n"
             f"— {poem['poet']}\n\n"
             f"معنی:\n{poem['meaning']}\n\n"
@@ -500,12 +498,12 @@ class BridgeApp:
             "rows": [
                 {
                     "buttons": [
-                        {"id": "poem_next", "type": "Simple", "button_text": "بیت بعدی"},
+                        {"button_id": "poem_next", "type": "Simple", "button_text": "بیت بعدی"},
                         {
-                            "id": "poem_link",
+                            "button_id": "poem_link",
                             "type": "Link",
                             "button_text": "ادامهٔ شعر",
-                            "button_link": {"type": "url", "link_url": poem["url"]},
+                            "button_url": poem["url"],
                         },
                     ]
                 }

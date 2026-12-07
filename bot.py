@@ -3,6 +3,7 @@ import binascii
 import hmac
 import json
 import os
+import random
 import signal
 import threading
 import time
@@ -11,6 +12,55 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
+
+
+POEMS = [
+    {
+        "poet": "حافظ",
+        "text": "الا یا ایها الساقی ادر کاسا و ناولها\nکه عشق آسان نمود اول ولی افتاد مشکلها",
+        "meaning": "عشق در نگاه اول آسان به نظر می‌رسد، اما ورود به آن دردها و دشواری‌های بسیاری دارد.",
+    },
+    {
+        "poet": "سعدی",
+        "text": "بنی‌آدم اعضای یکدیگرند\nکه در آفرینش ز یک گوهرند",
+        "meaning": "تمام انسان‌ها اعضای یک بدن‌اند و از یک اصل و ماهیت مشترک آفریده شده‌اند.",
+    },
+    {
+        "poet": "مولانا",
+        "text": "چه تدبیر ای مسلمانان که من خود را نمی‌دانم\nنه ترسا و یهودم من نه گبرم نه مسلمانم",
+        "meaning": "هویت واقعی انسان محدود به برچسب‌های مذهبی و گروهی نیست؛ انسان فراتر از این نام‌هاست.",
+    },
+    {
+        "poet": "خیام",
+        "text": "این قافلهٔ عمر عجب می‌گذرد\nدریاب دمی که با طرب می‌گذرد",
+        "meaning": "کاروان عمر شتابان می‌گذرد؛ لحظه‌های شاد زندگی را دریاب.",
+    },
+    {
+        "poet": "فردوسی",
+        "text": "توانا بود هر که دانا بود\nز دانش دل پیر برنا بود",
+        "meaning": "قدرت واقعی با دانش است؛ دانایی حتی دل پیر و خسته را جوان و سرزنده می‌کند.",
+    },
+    {
+        "poet": "نظامی",
+        "text": "به نام آن که جان را فکرت آموخت\nچراغ دل به نور جان برافروخت",
+        "meaning": "خداوند به جان، اندیشه آموخت و دل را با نور جان روشن کرد.",
+    },
+    {
+        "poet": "عطار",
+        "text": "برو بند قفس بشکن که بازان را قفس نبود",
+        "meaning": "برای روح آزاد، قفس‌های محدودکننده سزاوار نیست؛ راه آزادی را پیدا کن.",
+    },
+    {
+        "poet": "بابا طاهر",
+        "text": "اگر یار مرا دیدی به خلوت\nبگو ای بی‌وفا ای بی‌مروت",
+        "meaning": "شاعر از بی‌وفایی و بی‌مروتی یار شکایت می‌کند و عمق زخم دلش را بیان می‌سازد.",
+    },
+    {
+        "poet": "صائب تبریزی",
+        "text": "این چه حرفی است که در عالم بالاست بهشت\nهرجا وقت خوش افتاد، همانجاست بهشت",
+        "meaning": "بهشت همیشه جای دیگری نیست؛ گاهی در لحظه‌های شاد و آرامش درونی پیدا می‌شود.",
+    },
+]
 
 
 def utc_now():
@@ -132,6 +182,8 @@ class BridgeState:
         self.bot = None
         self.started_at = time.time()
         self.requests = {}
+        self.greetings_sent = 0
+        self.last_greeting_at = ""
 
     def add_updates(self, updates):
         with self.lock:
@@ -162,6 +214,11 @@ class BridgeState:
         with self.lock:
             self.bot = bot
 
+    def record_greeting(self):
+        with self.lock:
+            self.greetings_sent += 1
+            self.last_greeting_at = utc_now()
+
     def status(self):
         with self.lock:
             return {
@@ -173,6 +230,8 @@ class BridgeState:
                 "bot": self.bot,
                 "offset": self.offset,
                 "cachedUpdates": len(self.updates),
+                "greetingsSent": self.greetings_sent,
+                "lastGreetingAt": self.last_greeting_at,
                 "uptimeSeconds": round(time.time() - self.started_at, 1),
             }
 
@@ -204,6 +263,8 @@ class BridgeApp:
         self.stop_event = threading.Event()
         self.poller = None
         self.poll_lock = threading.Lock()
+        self.greeted_chats = {}
+        self.last_poem_by_chat = {}
 
     def start(self):
         self.poller = threading.Thread(target=self._run, daemon=True)
@@ -241,10 +302,72 @@ class BridgeApp:
                 if next_offset:
                     self.state.set_offset(next_offset)
                 self.state.set_poll_result(True)
+                self._maybe_greet(updates)
                 return len(updates)
             except Exception as exc:
                 self.state.set_poll_result(False, sanitize(exc, self.config["rubika_bot_token"]))
                 raise
+
+    def _maybe_greet(self, updates):
+        for update in updates:
+            if not isinstance(update, dict):
+                continue
+            now = time.time()
+            chat_id = str(update.get("chat_id") or "").strip()
+            if not chat_id:
+                continue
+
+            update_type = update.get("type")
+            is_start = update_type == "StartedBot"
+            if update_type == "NewMessage":
+                message = update.get("new_message")
+                if not isinstance(message, dict):
+                    continue
+                text = str(message.get("text") or "").strip()
+                is_start = text == "/start" or text.startswith("/start ") or text.startswith("/start@")
+            if not is_start:
+                continue
+
+            try:
+                event_time = int(update.get("update_time") or 0)
+            except (TypeError, ValueError):
+                event_time = 0
+            if not event_time or abs(now - event_time) > 600:
+                continue
+
+            last_greeting = self.greeted_chats.get(chat_id, 0)
+            if last_greeting and now - last_greeting < 15:
+                continue
+
+            last_poem_index = self.last_poem_by_chat.get(chat_id, -1)
+            poem_choices = [
+                (index, poem)
+                for index, poem in enumerate(POEMS)
+                if index != last_poem_index
+            ]
+            poem_index, poem = random.choice(poem_choices)
+            greeting = (
+                "سلام! خوش آمدی به ادب یار 🌹\n\n"
+                f"{poem['text']}\n\n"
+                f"— {poem['poet']}\n\n"
+                f"معنی:\n{poem['meaning']}"
+            )
+
+            # A timeout can mean the message was delivered. Suppress a paired
+            # start event even after an uncertain failure to avoid a duplicate.
+            self.greeted_chats[chat_id] = now
+            try:
+                self.client.send_message(chat_id, greeting)
+            except Exception as exc:
+                print(
+                    f"{utc_now()} Greeting delivery uncertain: "
+                    f"{sanitize(exc, self.config['rubika_bot_token'])}",
+                    flush=True,
+                )
+                continue
+
+            self.last_poem_by_chat[chat_id] = poem_index
+            self.state.record_greeting()
 
     def send_text(self, body):
         chat_id = str(body.get("chat_id") or "").strip()

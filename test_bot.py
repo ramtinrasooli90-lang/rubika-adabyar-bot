@@ -7,7 +7,7 @@ from unittest.mock import patch
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
-from bot import POEMS, BridgeApp, create_server, load_config
+from bot import POEMS, BridgeApp, RubikaAPIError, create_server, load_config
 
 
 class FakeRubikaClient:
@@ -19,6 +19,7 @@ class FakeRubikaClient:
         self.sent_files = []
         self.requested_file_types = []
         self.uploaded_files = []
+        self.send_attempts = 0
         self.fail_send = False
         self.fail_keypad_send = False
 
@@ -29,10 +30,11 @@ class FakeRubikaClient:
         return {"updates": self.updates[:limit], "next_offset_id": self.next_offset_id}
 
     def send_message(self, chat_id, text, inline_keypad=None):
+        self.send_attempts += 1
         if self.fail_send:
             raise RuntimeError("simulated send failure")
         if self.fail_keypad_send and inline_keypad:
-            raise RuntimeError("simulated keypad rejection")
+            raise RubikaAPIError("simulated keypad rejection")
         self.sent_messages.append((chat_id, text))
         self.sent_keypads.append(inline_keypad)
         return {"message_id": "message-1"}
@@ -303,6 +305,7 @@ class BridgeLogicTests(unittest.TestCase):
         }])
         self.assertEqual(app.client.sent_messages, [])
         self.assertEqual(app.state.status()["greetingsSent"], 0)
+        self.assertEqual(app.client.send_attempts, 1)
 
     def test_malformed_update_does_not_block_following_greeting(self):
         app = make_app()

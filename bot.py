@@ -111,7 +111,12 @@ class RequestError(Exception):
 
 
 class RubikaAPIError(RuntimeError):
-    pass
+    def is_keypad_rejection(self):
+        text = str(self).upper()
+        return any(
+            marker in text
+            for marker in ("KEYPAD", "KEYBOARD", "INVALID_INPUT", "INVALID_BUTTON", "BAD_REQUEST")
+        )
 
 
 class RubikaAPI:
@@ -299,7 +304,7 @@ class BridgeApp:
         self.poll_lock = threading.Lock()
         self.greeted_chats = {}
         self.last_poem_by_chat = {}
-        self.processed_callbacks = set()
+        self.processed_callbacks = {}
 
     def start(self):
         self.poller = threading.Thread(target=self._run, daemon=True)
@@ -394,6 +399,13 @@ class BridgeApp:
             try:
                 self.client.send_message(chat_id, greeting, self._poem_keypad(poem))
             except RubikaAPIError as exc:
+                if not exc.is_keypad_rejection():
+                    print(
+                        f"{utc_now()} Greeting API rejected for {chat_id}: "
+                        f"{sanitize(exc, self.config['rubika_bot_token'])}",
+                        flush=True,
+                    )
+                    continue
                 print(
                     f"{utc_now()} Greeting keypad rejected for {chat_id}: "
                     f"{sanitize(exc, self.config['rubika_bot_token'])}",
@@ -431,6 +443,9 @@ class BridgeApp:
         callback_key = f"{chat_id}:{message_id}:poem_next"
         if callback_key in self.processed_callbacks:
             return
+        self.processed_callbacks[callback_key] = None
+        if len(self.processed_callbacks) > 500:
+            self.processed_callbacks.pop(next(iter(self.processed_callbacks)))
 
         last_poem_index = self.last_poem_by_chat.get(chat_id, -1)
         poem_index = (last_poem_index + 1) % len(POEMS)
@@ -439,6 +454,13 @@ class BridgeApp:
         try:
             self.client.send_message(chat_id, text, self._poem_keypad(poem))
         except RubikaAPIError as exc:
+            if not exc.is_keypad_rejection():
+                print(
+                    f"{utc_now()} Next poem API rejected for {chat_id}: "
+                    f"{sanitize(exc, self.config['rubika_bot_token'])}",
+                    flush=True,
+                )
+                return
             print(
                 f"{utc_now()} Next poem keypad rejected for {chat_id}: "
                 f"{sanitize(exc, self.config['rubika_bot_token'])}",
@@ -461,9 +483,6 @@ class BridgeApp:
             )
             return
 
-        self.processed_callbacks.add(callback_key)
-        if len(self.processed_callbacks) > 500:
-            self.processed_callbacks.pop()
         self.last_poem_by_chat[chat_id] = poem_index
 
     def _format_poem(self, poem_index, poem, greeting=False):

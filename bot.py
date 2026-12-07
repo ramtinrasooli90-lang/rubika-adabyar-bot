@@ -110,6 +110,10 @@ class RequestError(Exception):
         self.payload = payload
 
 
+class RubikaAPIError(RuntimeError):
+    pass
+
+
 class RubikaAPI:
     def __init__(self, token, base_url="https://botapi.rubika.ir/v3", timeout=25):
         self.token = token
@@ -140,7 +144,7 @@ class RubikaAPI:
         except json.JSONDecodeError as exc:
             raise RuntimeError(f"Rubika {method} returned invalid JSON") from exc
         if str(result.get("status", "")).upper() != "OK":
-            raise RuntimeError(f"Rubika {method} returned status {result.get('status')}")
+            raise RubikaAPIError(f"Rubika {method} returned status {result.get('status')}")
         return result.get("data") or {}
 
     def get_me(self):
@@ -389,9 +393,9 @@ class BridgeApp:
             self.greeted_chats[chat_id] = now
             try:
                 self.client.send_message(chat_id, greeting, self._poem_keypad(poem))
-            except Exception as exc:
+            except RubikaAPIError as exc:
                 print(
-                    f"{utc_now()} Greeting failed for {chat_id}: "
+                    f"{utc_now()} Greeting keypad rejected for {chat_id}: "
                     f"{sanitize(exc, self.config['rubika_bot_token'])}",
                     flush=True,
                 )
@@ -404,6 +408,13 @@ class BridgeApp:
                         flush=True,
                     )
                     continue
+            except Exception as exc:
+                print(
+                    f"{utc_now()} Greeting failed for {chat_id}: "
+                    f"{sanitize(exc, self.config['rubika_bot_token'])}",
+                    flush=True,
+                )
+                continue
 
             self.last_poem_by_chat[chat_id] = poem_index
             self.state.record_greeting()
@@ -427,9 +438,9 @@ class BridgeApp:
         text = self._format_poem(poem_index, poem)
         try:
             self.client.send_message(chat_id, text, self._poem_keypad(poem))
-        except Exception as exc:
+        except RubikaAPIError as exc:
             print(
-                f"{utc_now()} Next poem failed for {chat_id}: "
+                f"{utc_now()} Next poem keypad rejected for {chat_id}: "
                 f"{sanitize(exc, self.config['rubika_bot_token'])}",
                 flush=True,
             )
@@ -442,6 +453,13 @@ class BridgeApp:
                     flush=True,
                 )
                 return
+        except Exception as exc:
+            print(
+                f"{utc_now()} Next poem failed for {chat_id}: "
+                f"{sanitize(exc, self.config['rubika_bot_token'])}",
+                flush=True,
+            )
+            return
 
         self.processed_callbacks.add(callback_key)
         if len(self.processed_callbacks) > 500:

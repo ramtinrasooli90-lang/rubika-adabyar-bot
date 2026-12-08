@@ -1,5 +1,6 @@
 import base64
 import binascii
+import hashlib
 import hmac
 import json
 import os
@@ -207,6 +208,9 @@ class RubikaAPI:
             payload["text"] = text
         return self.call("sendFile", payload)
 
+    def update_bot_endpoint(self, url, endpoint_type):
+        return self.call("updateBotEndpoints", {"url": url, "type": endpoint_type})
+
 
 class BridgeState:
     def __init__(self, max_updates=200):
@@ -223,6 +227,10 @@ class BridgeState:
         self.requests = {}
         self.greetings_sent = 0
         self.last_greeting_at = ""
+        self.webhook_configured = False
+        self.webhook_last_error = ""
+        self.webhook_events = 0
+        self.last_webhook_at = ""
 
     def add_updates(self, updates):
         with self.lock:
@@ -258,6 +266,16 @@ class BridgeState:
             self.greetings_sent += 1
             self.last_greeting_at = utc_now()
 
+    def set_webhook_status(self, configured, error=""):
+        with self.lock:
+            self.webhook_configured = bool(configured)
+            self.webhook_last_error = str(error or "")
+
+    def record_webhook(self):
+        with self.lock:
+            self.webhook_events += 1
+            self.last_webhook_at = utc_now()
+
     def status(self):
         with self.lock:
             return {
@@ -271,6 +289,10 @@ class BridgeState:
                 "cachedUpdates": len(self.updates),
                 "greetingsSent": self.greetings_sent,
                 "lastGreetingAt": self.last_greeting_at,
+                "webhookConfigured": self.webhook_configured,
+                "webhookLastError": self.webhook_last_error,
+                "webhookEvents": self.webhook_events,
+                "lastWebhookAt": self.last_webhook_at,
                 "uptimeSeconds": round(time.time() - self.started_at, 1),
             }
 
@@ -315,9 +337,55 @@ class BridgeApp:
             bot = self.client.get_me()
             self.state.set_bot(bot.get("bot") or bot)
             self.state.set_connected(True)
+            self.configure_webhook()
         except Exception as exc:
             self.state.set_connected(False, sanitize(exc, self.config["rubika_bot_token"]))
         self._poll_loop()
+
+    def configure_webhook(self):
+        webhook_url = str(self.config.get("rubika_webhook_url") or "").strip()
+        if not webhook_url:
+            self.state.set_webhook_status(False, "webhook URL is not configured")
+            return False
+        try:
+            self.client.update_bot_endpoint(webhook_url, "ReceiveInlineMessage")
+        except Exception as exc:
+            self.state.set_webhook_status(
+                False, sanitize(exc, self.config["rubika_bot_token"])
+            )
+            return False
+        self.state.set_webhook_status(True)
+        return True
+
+    def handle_webhook(self, payload):
+        if not isinstance(payload, dict):
+            raise RequestError(400, "INVALID_WEBHOOK_PAYLOAD")
+        inline_message = payload.get("inline_message") or payload
+        if not isinstance(inline_message, dict):
+            raise RequestError(400, "INVALID_INLINE_MESSAGE")
+
+        chat_id = str(inline_message.get("chat_id") or "").strip()
+        message_id = str(inline_message.get("message_id") or "").strip()
+        if not chat_id or not message_id:
+            raise RequestError(400, "INVALID_INLINE_MESSAGE")
+
+        aux_data = inline_message.get("aux_data") or {}
+        if not isinstance(aux_data, dict):
+            aux_data = {}
+        update = {
+            "type": "NewMessage",
+            "chat_id": chat_id,
+            "update_time": int(time.time()),
+            "new_message": {
+                "message_id": message_id,
+                "text": str(inline_message.get("text") or ""),
+                "aux_data": aux_data,
+            },
+        }
+        self.state.record_webhook()
+        self.state.add_updates([update])
+        self._maybe_greet([update])
+        return {"ok": True}
 
     def stop(self):
         self.stop_event.set()
@@ -627,7 +695,11 @@ def create_server(app, bridge_token, port):
         server_version = "RubikaBotCloud/1.0"
 
         def log_message(self, fmt, *args):
-            print(f"{utc_now()} {fmt % args}", flush=True)
+            safe_args = tuple(
+                str(arg).split("?", 1)[0] if isinstance(arg, str) else arg
+                for arg in args
+            )
+            print(f"{utc_now()} {fmt % safe_args}", flush=True)
 
         def _send(self, status, payload, content_type="application/json; charset=utf-8"):
             if isinstance(payload, (dict, list)):
@@ -690,7 +762,22 @@ def create_server(app, bridge_token, port):
                 return self._send(500, {"ok": False, "error": "INTERNAL_ERROR", "message": sanitize(exc, owner.config["rubika_bot_token"])})
 
         def do_POST(self):
-            path = urllib_parse.urlparse(self.path).path
+            parsed = urllib_parse.urlparse(self.path)
+            path = parsed.path
+            if path == "/webhook":
+                provided = urllib_parse.parse_qs(parsed.query).get("token", [""])[0]
+                expected = str(owner.config.get("webhook_secret") or "")
+                if not expected or not hmac.compare_digest(
+                    provided.encode("utf-8"), expected.encode("utf-8")
+                ):
+                    return self._send(401, {"ok": False, "error": "UNAUTHORIZED"})
+                try:
+                    payload = self._json(64 * 1024)
+                    return self._send(200, owner.handle_webhook(payload))
+                except RequestError as exc:
+                    return self._send(exc.status, {"ok": False, "error": exc.error, "message": str(exc)})
+                except Exception as exc:
+                    return self._send(500, {"ok": False, "error": "INTERNAL_ERROR", "message": sanitize(exc, owner.config["rubika_bot_token"])})
             if not self._auth():
                 return self._send(401, {"ok": False, "error": "UNAUTHORIZED"})
             try:
@@ -724,6 +811,19 @@ def load_config():
     if len(bridge_token) < 32:
         raise RuntimeError("BRIDGE_TOKEN must be at least 32 characters")
 
+    public_base_url = os.environ.get(
+        "RUBIKA_PUBLIC_BASE_URL",
+        "https://rubikaadabyarbot-production.up.railway.app",
+    ).strip().rstrip("/")
+    webhook_secret = os.environ.get("WEBHOOK_SECRET", "").strip() or hashlib.sha256(
+        f"{bridge_token}:rubika-webhook".encode("utf-8")
+    ).hexdigest()
+    webhook_url = os.environ.get("RUBIKA_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        webhook_url = (
+            f"{public_base_url}/webhook?token={urllib_parse.quote(webhook_secret, safe='')}"
+        )
+
     def env_int(name, default, minimum, maximum):
         raw = os.environ.get(name, str(default))
         try:
@@ -743,6 +843,8 @@ def load_config():
         "request_timeout": env_int("REQUEST_TIMEOUT", 25, 1, 120),
         "max_updates": env_int("MAX_UPDATES", 200, 1, 5000),
         "rubika_api_base": os.environ.get("RUBIKA_API_BASE", "https://botapi.rubika.ir/v3"),
+        "rubika_webhook_url": webhook_url,
+        "webhook_secret": webhook_secret,
     }
 
 

@@ -23,6 +23,7 @@ class FakeRubikaClient:
         self.fail_send = False
         self.fail_keypad_send = False
         self.fail_api_send = False
+        self.endpoint_updates = []
 
     def get_me(self):
         return {"bot": {"bot_id": "bot-1", "bot_username": "TestBot"}}
@@ -54,6 +55,10 @@ class FakeRubikaClient:
         self.sent_files.append((chat_id, file_id, text))
         return {"message_id": "file-message-1"}
 
+    def update_bot_endpoint(self, url, endpoint_type):
+        self.endpoint_updates.append((url, endpoint_type))
+        return {}
+
 
 def make_app():
     config = {
@@ -65,6 +70,8 @@ def make_app():
         "request_timeout": 5,
         "max_updates": 200,
         "rubika_api_base": "https://botapi.rubika.ir/v3",
+        "rubika_webhook_url": "https://example.test/webhook?token=test-secret",
+        "webhook_secret": "test-secret",
     }
     app = BridgeApp(config)
     app.client = FakeRubikaClient()
@@ -185,6 +192,34 @@ class BridgeLogicTests(unittest.TestCase):
         self.assertNotEqual(first_text, second_text)
         self.assertNotIn("از 12", second_text)
         self.assertEqual(app.client.sent_keypads[1]["rows"][0]["buttons"][0]["button_text"], "بیت بعدی")
+
+    def test_configure_webhook_registers_inline_endpoint(self):
+        app = make_app()
+        self.assertTrue(app.configure_webhook())
+        self.assertEqual(
+            app.client.endpoint_updates,
+            [("https://example.test/webhook?token=test-secret", "ReceiveInlineMessage")],
+        )
+        self.assertTrue(app.state.status()["webhookConfigured"])
+
+    def test_inline_webhook_sends_next_poem(self):
+        app = make_app()
+        now = int(time.time())
+        app.client.updates = [
+            {"type": "StartedBot", "chat_id": "chat-1", "update_time": now}
+        ]
+        app.poll_once()
+        result = app.handle_webhook({
+            "sender_id": "user-1",
+            "chat_id": "chat-1",
+            "message_id": "original-message-1",
+            "text": "",
+            "aux_data": {"button_id": "poem_next"},
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(app.client.sent_messages), 2)
+        self.assertEqual(app.state.status()["webhookEvents"], 1)
+        self.assertTrue(app.state.status()["lastWebhookAt"])
 
     def test_keypad_failure_falls_back_to_plain_message_with_link(self):
         app = make_app()
@@ -458,6 +493,33 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(payload["error"], "CONFIRMATION_REQUIRED")
         self.assertEqual(self.app.client.sent_messages, [])
+
+    def test_webhook_requires_secret(self):
+        status, payload = self.call(
+            "/webhook?token=wrong",
+            method="POST",
+            body={"chat_id": "chat-1", "message_id": "message-1"},
+            authorized=False,
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(payload["error"], "UNAUTHORIZED")
+
+    def test_webhook_accepts_inline_message(self):
+        status, payload = self.call(
+            "/webhook?token=test-secret",
+            method="POST",
+            body={
+                "chat_id": "chat-1",
+                "message_id": "message-1",
+                "text": "",
+                "aux_data": {"button_id": "poem_next"},
+            },
+            authorized=False,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(len(self.app.client.sent_messages), 1)
+        self.assertEqual(self.app.state.status()["webhookEvents"], 1)
 
 
 class ConfigTests(unittest.TestCase):

@@ -498,9 +498,9 @@ class BridgeApp:
             "rows": [
                 {
                     "buttons": [
-                        {"button_id": "poem_next", "type": "Simple", "button_text": "بیت بعدی"},
+                        {"id": "poem_next", "type": "Simple", "button_text": "بیت بعدی"},
                         {
-                            "button_id": "poem_link",
+                            "id": "poem_link",
                             "type": "Link",
                             "button_text": "ادامهٔ شعر",
                             "button_url": poem["url"],

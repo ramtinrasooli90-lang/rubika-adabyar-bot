@@ -147,7 +147,7 @@ class BridgeLogicTests(unittest.TestCase):
         keypad = app.client.sent_keypads[0]
         buttons = keypad["rows"][0]["buttons"]
         self.assertEqual(set(keypad), {"rows"})
-        self.assertEqual(buttons[0]["button_id"], "poem_next")
+        self.assertEqual(buttons[0]["id"], "poem_next")
         self.assertEqual(buttons[0]["button_text"], "بیت بعدی")
         self.assertEqual(buttons[1]["type"], "Link")
         self.assertTrue(buttons[1]["button_url"].startswith("https://"))
